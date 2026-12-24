@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Kamurai Capital Sentiment Tracker</title>
+<style>
+:root{--bg:#0a0b0c;--card:#14171a;--line:#262b2f;--gold:#d9b25f;--teal:#3fb8b0;--text:#eee9dd;--dim:#948f84}
+*{box-sizing:border-box;margin:0}
+body{background:var(--bg);color:var(--text);font:16px/1.4 system-ui,sans-serif;padding:16px;max-width:600px;margin:auto;font-variant-numeric:tabular-nums}
+img{display:block;width:100%;border-radius:14px}
+h1{font:600 22px Georgia,serif;color:var(--gold);margin:14px 0 2px}
+h2{font:600 13px system-ui;color:var(--teal);text-transform:uppercase;letter-spacing:.08em;margin:22px 0 8px}
+p,small{color:var(--dim);font-size:13px}
+button.card{all:unset;box-sizing:border-box;display:flex;align-items:center;gap:10px;width:100%;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px;margin-bottom:8px;cursor:pointer}
+button.card:focus-visible,.back:focus-visible{outline:2px solid var(--gold)}
+.name{flex:1;min-width:0}.name small{display:block}
+.val{text-align:right;font-weight:600}.val small{display:block;font-weight:400}
+.up{color:var(--teal)}.down{color:var(--gold)}.flat{color:var(--dim)}
+.chev{color:var(--dim);font-size:22px}
+.back{background:none;border:1px solid var(--line);color:var(--gold);border-radius:8px;padding:8px 14px;font-size:15px}
+table{width:100%;border-collapse:collapse;font-size:14px;margin-top:12px}
+th,td{text-align:right;padding:8px 4px;border-bottom:1px solid var(--line);white-space:nowrap}
+th:first-child,td:first-child{text-align:left}
+th{color:var(--dim);font-weight:500}
+[hidden]{display:none}
+</style>
+</head>
+<body>
+<main id="home">
+  <img src="logo.jpg" alt="Kamurai Capital">
+  <h1>Sentiment Tracker</h1>
+  <p id="stamp">Loading…</p>
+  <h2>Indices</h2><div id="indices"></div>
+  <h2>Indicators</h2><div id="indicators"></div>
+  <p>Arrows show which way the number moved, not whether that is good or bad.</p>
+</main>
+<section id="detail" hidden></section>
+<script>
+// freq: m = monthly, w = weekly, d = daily. unit: how change is shown.
+const ITEMS = {
+  spx:{n:"SPX500",f:"d",dp:0,u:"pct",i:1},
+  nas:{n:"NAS100",f:"d",dp:0,u:"pct",i:1},
+  dow:{n:"US30 (Dow)",f:"d",dp:0,u:"pct",i:1},
+  ism:{n:"ISM PMI",f:"m",dp:1,u:"pt",t:"Factory managers survey. Above 50 = expanding, below 50 = contracting."},
+  hy:{n:"HY credit spread",f:"d",dp:2,u:"bps",s:"%",t:"Extra yield junk-rated companies pay to borrow. Source: ICE BofA via FRED."},
+  eps:{n:"S&P 500 EPS (forward)",f:"w",dp:2,u:"pct",t:"Profit growth. Watch the direction of forward estimates."},
+  claims:{n:"Jobless claims",f:"w",dp:1,u:"k",s:"k",t:"People filing for unemployment, 4-week average."},
+  cugold:{n:"Copper/Gold",f:"d",dp:3,u:"pct",t:"Copper ÷ gold × 1000, from futures closes."},
+  conf:{n:"Consumer confidence",f:"m",dp:1,u:"pt",t:"Conference Board household survey."},
+  real:{n:"Real rate (10Y)",f:"d",dp:2,u:"bps",s:"%",t:"10-year yield after inflation (DFII10). Exp. = expected inflation (T10YIE)."}
+};
+let S = {};
+const MON = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split(" ");
+const day = d => MON[+d.slice(5,7)-1] + (d.length > 7 ? " " + +d.slice(8) : " " + d.slice(0,4));
+const num = (k,v) => v == null ? "–" : v.toLocaleString("en-US",{minimumFractionDigits:ITEMS[k].dp,maximumFractionDigits:ITEMS[k].dp}) + (ITEMS[k].s || "");
+function change(k,a,b){
+  if (a == null) return '<span class="flat">–</span>';
+  const u = ITEMS[k].u;
+  const x = u === "pct" ? (b/a-1)*100 : u === "bps" ? (b-a)*100 : b-a;
+  const t = Math.abs(x).toFixed(u === "bps" ? 0 : u === "pct" ? 2 : 1);
+  const z = +t === 0, up = x > 0;
+  const tail = {pct:"%",bps:"bps",k:"k",pt:""}[u];
+  return `<span class="${z?"flat":up?"up":"down"}">${z?"→ ":up?"↑ +":"↓ -"}${t}${tail}</span>`;
+}
+// Value the latest reading is compared with: previous release, or last month's close for daily data.
+function base(k,r){
+  if (ITEMS[k].f !== "d") return r[r.length-2];
+  const month = r[r.length-1][0].slice(0,7);
+  return r.filter(p => p[0].slice(0,7) < month).pop();
+}
+function card(k){
+  const c = ITEMS[k], r = S[k] || [], last = r[r.length-1], b = last && base(k,r);
+  const when = !last ? "No data yet" : !b ? day(last[0]) : c.f === "d" ? `${day(last[0])} · vs ${day(b[0])}` : `${day(last[0])} · vs previous`;
+  return `<button class="card" data-k="${k}"><span class="name">${c.n}<small>${when}</small></span>
+    <span class="val">${num(k,last&&last[1])}<small>${last?change(k,b&&b[1],last[1]):""}</small></span><span class="chev">›</span></button>`;
+}
+const week = d => { const t = new Date(d+"T00:00Z"); t.setUTCDate(t.getUTCDate()-(t.getUTCDay()+6)%7); return t.toISOString().slice(0,10); };
+// One row per release (monthly/weekly) or per week's close (daily), for the latest year.
+function history(k){
+  let r = S[k] || [];
+  if (!r.length) return [];
+  const year = r[r.length-1][0].slice(0,4);
+  if (ITEMS[k].f === "d") {
+    const before = r.filter(p => p[0] < year).pop();
+    const w = new Map(r.filter(p => p[0] >= year).map(p => [week(p[0]),p]));
+    r = (before ? [before] : []).concat([...w.values()]);
+  }
+  const i = Math.max(0, r.findIndex(p => p[0] >= year) - 1);
+  return r.slice(i);
+}
+function show(){
+  const k = location.hash.slice(1), c = ITEMS[k];
+  home.hidden = !!c; detail.hidden = !c;
+  if (!c) return;
+  const r = history(k);
+  const extra = k === "real" ? ["ten","expect"] : [];
+  const at = (key,d) => { const p = (S[key]||[]).find(x => x[0] === d); return p ? p[1].toFixed(2)+"%" : "–"; };
+  const rows = r.map((p,i) => `<tr><td>${day(p[0])}</td><td>${num(k,p[1])}</td><td>${change(k,i?r[i-1][1]:null,p[1])}</td>${extra.map(e=>`<td>${at(e,p[0])}</td>`).join("")}</tr>`).reverse().join("");
+  const total = r.length > 1 ? `Since ${day(r[0][0])}: ${change(k,r[0][1],r[r.length-1][1])}` : "";
+  detail.innerHTML = `<button class="back">‹ Back</button><h1>${c.n}</h1><p>${c.t||""}</p><p>${total}</p>
+    ${r.length ? `<table><tr><th>${c.f==="m"?"Month":"Week"}</th><th>${k==="real"?"Real":"Value"}</th><th>Change</th>${extra.length?"<th>10Y</th><th>Exp.</th>":""}</tr>${rows}</table>` : "<p>No data yet.</p>"}`;
+  detail.querySelector(".back").onclick = () => { location.hash = ""; };
+  scrollTo(0,0);
+}
+document.addEventListener("click", e => { const b = e.target.closest("[data-k]"); if (b) location.hash = b.dataset.k; });
+addEventListener("hashchange", show);
+fetch("data.json?" + Date.now()).then(r => { if (!r.ok) throw 0; return r.json(); }).then(d => {
+  S = d.series;
+  stamp.textContent = "Updated " + d.updated + (d.errors.length ? " · some sources failed, showing older values" : "");
+  const keys = Object.keys(ITEMS);
+  indices.innerHTML = keys.filter(k => ITEMS[k].i).map(card).join("");
+  indicators.innerHTML = keys.filter(k => !ITEMS[k].i && (k !== "hy" || S.hy)).map(card).join("");
+  show();
+}).catch(() => { stamp.textContent = "No data yet. Run the workflow in the Actions tab."; });
+</script>
+</body>
+</html>
